@@ -79,4 +79,4 @@ MIT, see [LICENSE](LICENSE). The embedded Spleen font data in `src/font_data.blo
 
 ## Related
 
-For broader marketing work beyond social cards, [Marketing Skills](https://marketing-skills.com) by Corey Haines is a related marketing toolkit.
+For broader marketing work beyond social cards, [Marketing Skills](https://marketing-skills.com) by Corey Haines is a related marketing toolkit. [Magister](https://magistermarketing.com/) is a marketing agent platform that gives AI agents marketing context and tools.
