@@ -1,0 +1,43 @@
+namespace og_image
+
+test "parses long and short hex colors with or without #" {
+    assert parse_color("#1e40af")? == Rgb { r: 0x1e, g: 0x40, b: 0xaf }
+    assert parse_color("FFaa00")? == Rgb { r: 0xff, g: 0xaa, b: 0x00 }
+    assert parse_color("#0f8")? == Rgb { r: 0x00, g: 0xff, b: 0x88 }
+    assert parse_color(" #ABC ")?.to_hex() == "#aabbcc"
+}
+
+test "rejects text that is not a hex color" {
+    assert (try parse_color("")) is .Err(_)
+    assert (try parse_color("#12345")) is .Err(_)
+    assert (try parse_color("#1234567")) is .Err(_)
+    assert (try parse_color("#12345g")) is .Err(_)
+    assert (try parse_color("blue")) is .Err(_)
+}
+
+test "contrast matches WCAG reference values" {
+    let black = Rgb { r: 0, g: 0, b: 0 }
+    let white = Rgb { r: 255, g: 255, b: 255 }
+    assert contrast(black, white) > 20.99 && contrast(black, white) < 21.01
+    assert contrast(white, white) == 1.0
+    // #777777 on white is 4.48:1, just under AA.
+    let gray = Rgb { r: 0x77, g: 0x77, b: 0x77 }
+    assert contrast(gray, white) > 4.47 && contrast(gray, white) < 4.49
+}
+
+test "picks light text on dark or saturated backgrounds and dark text on light ones" {
+    assert readable_on(parse_color("#0f172a")?) == LIGHT
+    assert readable_on(parse_color("#1e40af")?) == LIGHT
+    assert readable_on(parse_color("#ffffff")?) == DARK
+    assert readable_on(parse_color("#fde047")?) == DARK
+    // Mid orange: dark text wins (about 7.6:1 against 2.5:1 for white).
+    assert readable_on(parse_color("#f97316")?) == DARK
+}
+
+test "mix blends between endpoints" {
+    let a = Rgb { r: 0, g: 100, b: 255 }
+    let b = Rgb { r: 255, g: 100, b: 0 }
+    assert mix(a, b, 0) == a
+    assert mix(a, b, 256) == b
+    assert mix(a, b, 128) == Rgb { r: 128, g: 100, b: 128 }
+}

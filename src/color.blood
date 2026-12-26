@@ -1,0 +1,92 @@
+/// Colors: hex parsing, WCAG 2 contrast and picking a readable text color.
+namespace og_image
+
+/// An opaque sRGB color.
+@derive(Copy, Eq, Show)
+pub struct Rgb {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+}
+
+/// Text that is not a `#rgb` or `#rrggbb` hex color.
+@derive(Copy, Eq, Show)
+pub struct BadColor {}
+
+/// Light text used on dark backgrounds.
+pub const LIGHT: Rgb = Rgb { r: 0xff, g: 0xff, b: 0xff }
+/// Dark text used on light backgrounds.
+pub const DARK: Rgb = Rgb { r: 0x11, g: 0x11, b: 0x11 }
+
+/// The contrast ratio WCAG 2 asks for in normal-size text (AA).
+pub const MIN_CONTRAST: f64 = 4.5
+
+priv fn hex_digit(c: u8) -> u8 fails { BadColor } {
+    if c >= '0' && c <= '9' { return c - '0' }
+    if c >= 'a' && c <= 'f' { return c - 'a' + 10 }
+    if c >= 'A' && c <= 'F' { return c - 'A' + 10 }
+    fail BadColor {}
+}
+
+/// Parses `#rgb` or `#rrggbb`; the `#` is optional.
+pub fn parse_color(text: str) -> Rgb fails { BadColor } {
+    let t = text.trim()
+    let start: u64 = if t.starts_with("#") { 1 } else { 0 }
+    let n = t.len() - start
+    if n == 3 {
+        let r = hex_digit(t.byte(start))?
+        let g = hex_digit(t.byte(start + 1))?
+        let b = hex_digit(t.byte(start + 2))?
+        return Rgb { r: r * 17, g: g * 17, b: b * 17 }
+    }
+    if n != 6 { fail BadColor {} }
+    let r = hex_digit(t.byte(start))? * 16 + hex_digit(t.byte(start + 1))?
+    let g = hex_digit(t.byte(start + 2))? * 16 + hex_digit(t.byte(start + 3))?
+    let b = hex_digit(t.byte(start + 4))? * 16 + hex_digit(t.byte(start + 5))?
+    Rgb { r, g, b }
+}
+
+/// Formats a color as lowercase `#rrggbb`.
+pub fn Rgb.to_hex(c: Rgb) -> str {
+    let digits = "0123456789abcdef"
+    let out = "#"
+    for v in [c.r, c.g, c.b] {
+        let hi = (v / 16).to_u64()
+        let lo = (v % 16).to_u64()
+        out.push(digits[hi..hi + 1])
+        out.push(digits[lo..lo + 1])
+    }
+    out
+}
+
+priv fn channel_luminance(v: u8) -> f64 {
+    let s = v.to_f64() / 255.0
+    if s <= 0.04045 { s / 12.92 } else { std.f64.pow((s + 0.055) / 1.055, 2.4) }
+}
+
+/// WCAG 2 relative luminance, from 0 (black) to 1 (white).
+pub fn luminance(c: Rgb) -> f64 {
+    0.2126 * channel_luminance(c.r) + 0.7152 * channel_luminance(c.g) + 0.0722 * channel_luminance(c.b)
+}
+
+/// WCAG 2 contrast ratio between two colors, from 1 to 21.
+pub fn contrast(a: Rgb, b: Rgb) -> f64 {
+    let la = luminance(a)
+    let lb = luminance(b)
+    if la > lb { (la + 0.05) / (lb + 0.05) } else { (lb + 0.05) / (la + 0.05) }
+}
+
+/// Picks [[LIGHT]] or [[DARK]], whichever contrasts more with `bg`.
+pub fn readable_on(bg: Rgb) -> Rgb {
+    if contrast(LIGHT, bg) >= contrast(DARK, bg) { LIGHT } else { DARK }
+}
+
+/// Blends `a` toward `b`: `t = 0` gives `a`, `t = 256` gives `b`.
+pub fn mix(a: Rgb, b: Rgb, t: u64) -> Rgb {
+    Rgb { r: mix_channel(a.r, b.r, t), g: mix_channel(a.g, b.g, t), b: mix_channel(a.b, b.b, t) }
+}
+
+/// Blends one channel: `t = 0` gives `a`, `t = 256` gives `b`, rounding to nearest.
+pub fn mix_channel(a: u8, b: u8, t: u64) -> u8 {
+    ((a.to_u64() * (256 - t) + b.to_u64() * t + 128) / 256).to_u8()
+}
