@@ -34,8 +34,21 @@ pub fn block_height(lines: u64, size: u64) -> u64 {
     lines * size + (lines - 1) * line_gap(size)
 }
 
-/// How many columns of cell height `size` fit in `width` pixels.
-pub fn columns(width: u64, size: u64) -> u64 { width / (size / 2) }
+/// Distance from one glyph to the next at cell height `size`. Spleen cells carry wide side
+/// bearings, so glyphs advance by 7/8 of the cell width.
+pub fn advance(size: u64) -> u64 { size * 7 / 16 }
+
+/// Pixel width of `n` glyphs at cell height `size`.
+pub fn line_width(n: u64, size: u64) -> u64 {
+    if n == 0 { return 0 }
+    (n - 1) * advance(size) + size / 2
+}
+
+/// How many glyphs of cell height `size` fit in `width` pixels.
+pub fn columns(width: u64, size: u64) -> u64 {
+    if width < size / 2 { return 1 }
+    (width - size / 2) / advance(size) + 1
+}
 
 priv fn is_space(c: u32) -> bool { c == 0x20 || c == 0x09 || c == 0x0d || c == 0xa0 }
 

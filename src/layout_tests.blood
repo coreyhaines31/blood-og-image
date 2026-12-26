@@ -72,3 +72,11 @@ test "text too long for the smallest size is cut with an ellipsis and flagged" {
     let h = block_height(l.title.len(), 48)
     assert h <= 486
 }
+
+test "columns is the most glyphs whose ink box fits the width" {
+    for size in TITLE_SIZES {
+        let n = columns(1040, size)
+        assert line_width(n, size) <= 1040
+        assert line_width(n + 1, size) > 1040
+    }
+}
