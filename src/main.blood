@@ -1,0 +1,119 @@
+/// og-image: writes a 1200x630 Open Graph PNG from a title, an optional subtitle and colors.
+namespace og_image
+
+/// Writes a 1200x630 Open Graph PNG card.
+@derive(cli.Command)
+@cli.Command(name: "og-image", version: "0.1.0", after_help: "Example:\n  og-image --title \"Launch week\" --subtitle \"Five features in five days\" --bg \"#1e40af\" -o og.png")
+priv struct Args {
+    @cli.Command(short: "t", last_wins: true, value_name: "TEXT", help: "headline; long titles wrap and shrink to fit") title: str,
+    @cli.Command(short: "s", last_wins: true, value_name: "TEXT", help: "smaller line under the title") subtitle: Option<str>,
+    @cli.Command(short: "l", last_wins: true, value_name: "TEXT", help: "footer text, such as your domain") label: Option<str>,
+    @cli.Command(short: "b", last_wins: true, default: "#111827", value_name: "HEX", help: "background or brand color, #rgb or #rrggbb") bg: str,
+    @cli.Command(short: "c", last_wins: true, default: "auto", value_name: "HEX", help: "text color, or auto to pick black or white for contrast") text_color: str,
+    @cli.Command(short: "a", last_wins: true, value_name: "HEX", help: "draw a bar of this color along the top edge") accent: Option<str>,
+    @cli.Command(last_wins: true, default: "left", value_name: "left|center", help: "horizontal text alignment") align: str,
+    @cli.Command(short: "o", last_wins: true, default: "og.png", value_name: "PATH", help: "where to write the PNG") out: str,
+}
+
+/// A problem with the options, reported on stderr with exit code 2.
+priv struct Stop {
+    message: str,
+}
+
+/// What `card_from` decided, plus warnings to print.
+priv struct Plan {
+    card: Card,
+    warnings: Vec<str>,
+}
+
+priv fn color_flag(flag: str, text: str) -> Rgb fails { Stop } {
+    try { parse_color(text)? } catch {
+        BadColor {} => fail Stop { message: "--$flag must be a hex color such as #1e40af or #fff, got \"$text\"" },
+    }
+}
+
+priv fn unsupported_chars(text: str) -> str {
+    let seen = ""
+    for c: u32 in text.chars() {
+        if c == 0x0a || font.has(c) { continue }
+        let s = ""
+        std.text.push_char(mut s, std.text.Char(c))
+        if !seen.contains(s) { seen.push(s) }
+    }
+    seen
+}
+
+/// Turns parsed flags into a card, or explains which flag is wrong.
+priv fn card_from(args: Args) -> Plan fails { Stop } {
+    if args.title.trim().is_empty() { fail Stop { message: "--title must not be empty" } }
+    let bg = color_flag("bg", args.bg)?
+    let warnings: Vec<str> = []
+    let fg = if args.text_color == "auto" {
+        readable_on(bg)
+    } else {
+        let c = color_flag("text-color", args.text_color)?
+        let ratio = contrast(c, bg)
+        if ratio < MIN_CONTRAST {
+            let tenths = (ratio * 10.0).to_u64()
+            warnings.push("text color ${c.to_hex()} on ${bg.to_hex()} has contrast ${tenths / 10}.${tenths % 10}:1, below the 4.5:1 WCAG AA minimum; --text-color auto picks ${readable_on(bg).to_hex()}")
+        }
+        c
+    }
+    let accent: Option<Rgb> = match args.accent {
+        .Some(a) => .Some(color_flag("accent", a)?),
+        .None => .None,
+    }
+    let align: Align = match args.align {
+        "left" => .Left,
+        "center" => .Center,
+        _ => fail Stop { message: "--align must be left or center, got \"${args.align}\"" },
+    }
+    let subtitle = args.subtitle.clone() ?? ""
+    let label = args.label.clone() ?? ""
+    let missing = unsupported_chars("${args.title}${subtitle}${label}")
+    if !missing.is_empty() {
+        warnings.push("the built-in font has no glyph for \"$missing\"; drawing ? instead")
+    }
+    Plan { card: Card { title: args.title.clone(), subtitle, label, bg, fg, accent, align }, warnings }
+}
+
+priv fn write_png(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { Stop } {
+    let dir = std.path.parent(path) ?? ""
+    if !dir.is_empty() && !(std.sys.Fs.exists(dir) ?? false) {
+        try { std.sys.Fs.make_dir_all(dir)? } catch {
+            std.sys.IoError { kind, .. } => fail Stop { message: "could not create $dir: $kind" },
+        }
+    }
+    try { std.sys.Fs.write(path, bytes)? } catch {
+        std.sys.IoError { kind, .. } => fail Stop { message: "could not write $path: $kind" },
+    }
+}
+
+priv fn run(args: Args) needs { std.sys.Fs, std.sys.Stdio } fails { Stop } {
+    let plan = card_from(args)?
+    for w in plan.warnings { std.sys.Stdio.eprintln("og-image: warning: $w") }
+    let drawn = draw(plan.card)
+    if drawn.truncated {
+        std.sys.Stdio.eprintln("og-image: warning: text did not fit at the smallest size and was cut with an ellipsis; shorten the title, subtitle or label")
+    }
+    let png = try { encode_png(move drawn.pixels)? } catch {
+        e => fail Stop { message: "could not encode PNG: ${std.text.show(e)}" },
+    }
+    let n = png.len()
+    write_png(args.out, png)?
+    // The PNG is already written, so a closed stdout is reported but not treated as failure.
+    try { std.sys.Stdio.write_out("wrote ${args.out} (1200x630 PNG, $n bytes)\n")? } catch {
+        std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("og-image: wrote ${args.out} but could not print to stdout: $kind"),
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args: Args = try { cli.try_parse_env_as<Args>("og-image", "")? } catch { u => return cli.report(u) }
+    try { run(args)? } catch {
+        Stop { message } => {
+            std.sys.Stdio.eprintln("og-image: $message")
+            return 2
+        },
+    }
+    0
+}

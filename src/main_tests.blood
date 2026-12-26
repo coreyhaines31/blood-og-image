@@ -1,0 +1,69 @@
+namespace og_image
+
+priv fn args_with(move title: str, move bg: str, move text_color: str) -> Args {
+    Args {
+        title,
+        subtitle: .None,
+        label: .None,
+        bg,
+        text_color,
+        accent: .None,
+        align: "left",
+        out: "og.png",
+    }
+}
+
+test "auto text color comes from the background" {
+    let p = card_from(args_with("Hello", "#ffffff", "auto"))?
+    assert p.card.fg == DARK
+    assert p.warnings.len() == 0
+}
+
+test "an explicit text color is kept and low contrast is warned about" {
+    let p = card_from(args_with("Hello", "#777777", "#888888"))?
+    assert p.card.fg == Rgb { r: 0x88, g: 0x88, b: 0x88 }
+    assert p.warnings.len() == 1
+    assert p.warnings[0].contains("below the 4.5:1")
+    let ok = card_from(args_with("Hello", "#000000", "#ffffff"))?
+    assert ok.warnings.len() == 0
+}
+
+test "bad flags are refused with the flag's name" {
+    let r = try card_from(args_with("Hello", "navy", "auto"))
+    assert r is .Err(_)
+    let m = match r { .Err(Stop { message }) => message, .Ok(_) => "" }
+    assert m.contains("--bg")
+    let a = args_with("Hello", "#000", "auto")
+    a.align = "right"
+    assert (try card_from(a)) is .Err(_)
+    assert (try card_from(args_with("   ", "#000", "auto"))) is .Err(_)
+    assert (try card_from(args_with("Hi", "#000", "#ggg"))) is .Err(_)
+}
+
+test "characters the font lacks are reported" {
+    let p = card_from(args_with("Hello 世界", "#000", "auto"))?
+    assert p.warnings.len() == 1
+    assert p.warnings[0].contains("世界")
+    let q = card_from(args_with("Crème brûlée — 50% off…", "#000", "auto"))?
+    assert q.warnings.len() == 0
+}
+
+priv fn write_and_inspect(dir: std.r#test.TempDir) -> image.Header needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, Stop, image.Error } {
+    let path = dir.join("nested/cards/launch.png")?
+    let a = args_with("Launch week", "#1e40af", "auto")
+    a.out = path.clone()
+    run(a)?
+    let bytes = std.sys.Fs.read(path)?
+    image.inspect(bytes.view_of(), image.Caps.default())?
+}
+
+test "writes the PNG to the chosen path, creating missing folders" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("og-image")?
+        let header: Option<image.Header> = try write_and_inspect(dir)
+        dir.close()?
+        let .Some(h) = header else { assert false; return }
+        assert h.format == .Png
+        assert h.w == 1200 && h.h == 630
+    }
+}

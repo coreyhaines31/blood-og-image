@@ -1,0 +1,140 @@
+/// Text layout: word wrapping and picking the largest font size that fits the card.
+namespace og_image
+
+/// Title cell heights to try, largest first. Glyph cells are half as wide as they are tall.
+pub const TITLE_SIZES: [u64; 7] = [96, 88, 80, 72, 64, 56, 48]
+/// Smallest subtitle cell height.
+pub const MIN_SUBTITLE_SIZE: u64 = 32
+
+/// Where text goes and how big it is.
+pub struct Layout {
+    pub title_size: u64,
+    pub subtitle_size: u64,
+    pub title: Vec<Vec<u32>>,
+    pub subtitle: Vec<Vec<u32>>,
+    /// Text was cut because it could not fit even at the smallest size.
+    pub truncated: bool,
+}
+
+/// The ellipsis drawn at the end of a cut line.
+pub const ELLIPSIS: u32 = 0x2026
+
+/// Gap between lines of one block, for a cell height of `size`.
+pub fn line_gap(size: u64) -> u64 { size / 8 }
+
+/// Gap between the title and the subtitle.
+pub fn block_gap(title_size: u64) -> u64 { title_size / 3 }
+
+/// Subtitle cell height that goes with a title cell height.
+pub fn subtitle_size_for(title_size: u64) -> u64 { std.num.max(MIN_SUBTITLE_SIZE, title_size / 2) }
+
+/// Height of `lines` lines of cell height `size`, with gaps between them.
+pub fn block_height(lines: u64, size: u64) -> u64 {
+    if lines == 0 { return 0 }
+    lines * size + (lines - 1) * line_gap(size)
+}
+
+/// Distance from one glyph to the next at cell height `size`. Spleen cells carry wide side
+/// bearings, so glyphs advance by 7/8 of the cell width.
+pub fn advance(size: u64) -> u64 { size * 7 / 16 }
+
+/// Pixel width of `n` glyphs at cell height `size`.
+pub fn line_width(n: u64, size: u64) -> u64 {
+    if n == 0 { return 0 }
+    (n - 1) * advance(size) + size / 2
+}
+
+/// How many glyphs of cell height `size` fit in `width` pixels.
+pub fn columns(width: u64, size: u64) -> u64 {
+    if width < size / 2 { return 1 }
+    (width - size / 2) / advance(size) + 1
+}
+
+priv fn is_space(c: u32) -> bool { c == 0x20 || c == 0x09 || c == 0x0d || c == 0xa0 }
+
+/// Wraps `text` into lines of at most `cols` scalars. Breaks at spaces, keeps `\n` as a hard
+/// break, collapses runs of spaces and splits words longer than a line.
+pub fn wrap(text: str, cols: u64) -> Vec<Vec<u32>> requires cols > 0 {
+    let lines: Vec<Vec<u32>> = []
+    let line: Vec<u32> = []
+    let word: Vec<u32> = []
+    let chars: Vec<u32> = []
+    for c: u32 in text.chars() { chars.push(c) }
+    chars.push(0x0a)
+    for c in chars {
+        if c != 0x0a && !is_space(c) {
+            word.push(c)
+            continue
+        }
+        if word.len() > 0 {
+            if line.len() > 0 && line.len() + 1 + word.len() <= cols {
+                line.push(0x20)
+            } else if line.len() > 0 {
+                lines.push(std.mem.take(mut line))
+            }
+            for w in word {
+                if line.len() == cols { lines.push(std.mem.take(mut line)) }
+                line.push(w)
+            }
+            word.clear()
+        }
+        if c == 0x0a && line.len() > 0 { lines.push(std.mem.take(mut line)) }
+    }
+    lines
+}
+
+/// Cuts `line` to `cols` scalars ending in an ellipsis.
+pub fn ellipsize(line: Vec<u32>, cols: u64) -> Vec<u32> requires cols > 0 {
+    let out: Vec<u32> = []
+    let keep = std.num.min(line.len(), cols - 1)
+    for i in 0..keep { out.push(line[i]) }
+    // Drop trailing spaces so the ellipsis sits against the last word.
+    while out.len() > 0 && out[out.len() - 1] == 0x20 { let _ = out.pop() ?? 0 }
+    out.push(ELLIPSIS)
+    out
+}
+
+priv fn total_height(title_lines: u64, title_size: u64, subtitle_lines: u64, subtitle_size: u64) -> u64 {
+    let h = block_height(title_lines, title_size)
+    if subtitle_lines == 0 { return h }
+    h + block_gap(title_size) + block_height(subtitle_lines, subtitle_size)
+}
+
+/// Lays out `title` and `subtitle` in a `width` by `height` pixel box, using the largest title
+/// size in [[TITLE_SIZES]] at which every line fits. When none fits, uses the smallest size,
+/// drops subtitle lines and then title lines, ends the last kept line with an ellipsis and sets
+/// `truncated`.
+pub fn fit(title: str, subtitle: str, width: u64, height: u64) -> Layout {
+    for size in TITLE_SIZES {
+        let sub_size = subtitle_size_for(size)
+        let t = wrap(title, columns(width, size))
+        let s = wrap(subtitle, columns(width, sub_size))
+        if total_height(t.len(), size, s.len(), sub_size) <= height {
+            return Layout { title_size: size, subtitle_size: sub_size, title: t, subtitle: s, truncated: false }
+        }
+    }
+    let size = TITLE_SIZES[TITLE_SIZES.len() - 1]
+    let sub_size = subtitle_size_for(size)
+    let t = wrap(title, columns(width, size))
+    let s = wrap(subtitle, columns(width, sub_size))
+    let truncated = false
+    while s.len() > 0 && total_height(t.len(), size, s.len(), sub_size) > height {
+        let _ = s.pop() ?? []
+        truncated = true
+    }
+    if truncated && s.len() > 0 {
+        let last = s.pop() ?? []
+        s.push(ellipsize(last, columns(width, sub_size)))
+    }
+    let cut_title = false
+    while t.len() > 1 && total_height(t.len(), size, s.len(), sub_size) > height {
+        let _ = t.pop() ?? []
+        cut_title = true
+    }
+    if cut_title {
+        let last = t.pop() ?? []
+        t.push(ellipsize(last, columns(width, size)))
+        truncated = true
+    }
+    Layout { title_size: size, subtitle_size: sub_size, title: t, subtitle: s, truncated }
+}

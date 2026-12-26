@@ -1,0 +1,82 @@
+namespace og_image
+
+priv fn text_of(line: Vec<u32>) -> str {
+    let s = ""
+    for c in line { std.text.push_char(mut s, std.text.Char(c)) }
+    s
+}
+
+priv fn texts(lines: Vec<Vec<u32>>) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in lines { out.push(text_of(l)) }
+    out
+}
+
+test "wraps at spaces without exceeding the column limit" {
+    let lines = texts(wrap("The quick brown fox jumps over the lazy dog", 10))
+    assert lines == ["The quick", "brown fox", "jumps over", "the lazy", "dog"]
+}
+
+test "a word that exactly fills the line stays on it" {
+    assert texts(wrap("abcde fghij", 5)) == ["abcde", "fghij"]
+    assert texts(wrap("ab cd", 5)) == ["ab cd"]
+}
+
+test "splits words longer than a line instead of clipping them" {
+    assert texts(wrap("supercalifragilistic", 8)) == ["supercal", "ifragili", "stic"]
+    assert texts(wrap("hi supercalifragilistic", 8)) == ["hi", "supercal", "ifragili", "stic"]
+}
+
+test "collapses spaces and honors newlines" {
+    assert texts(wrap("  one   two  ", 20)) == ["one two"]
+    assert texts(wrap("one\ntwo three", 20)) == ["one", "two three"]
+    assert texts(wrap("", 20)).len() == 0
+}
+
+test "wraps by characters, not bytes" {
+    assert texts(wrap("café crème brûlée", 10)) == ["café crème", "brûlée"]
+}
+
+test "ellipsize keeps the line within the limit" {
+    let cut = ellipsize(wrap("hello world", 20)[0], 7)
+    assert text_of(cut) == "hello…"
+    assert cut.len() <= 7
+}
+
+test "short titles get the largest size" {
+    let l = fit("Launch week", "", 1040, 486)
+    assert l.title_size == 96
+    assert !l.truncated
+    assert l.title.len() == 1
+}
+
+test "long titles shrink and wrap but keep every word" {
+    let title = "How we cut our onboarding time in half by deleting three steps from the signup flow and moving billing after the first project"
+    let l = fit(title, "A short case study", 1040, 486)
+    assert !l.truncated
+    assert l.title_size < 96
+    assert l.title.len() > 1
+    let joined = std.text.join(texts(l.title), " ")
+    assert joined == title
+    for line in l.title { assert line.len() <= columns(1040, l.title_size) }
+}
+
+test "text too long for the smallest size is cut with an ellipsis and flagged" {
+    let title = ""
+    for _ in 0..80 { title.push("overflow ") }
+    let l = fit(title, "subtitle", 1040, 486)
+    assert l.truncated
+    assert l.title_size == 48
+    let last = l.title[l.title.len() - 1]
+    assert last[last.len() - 1] == ELLIPSIS
+    let h = block_height(l.title.len(), 48)
+    assert h <= 486
+}
+
+test "columns is the most glyphs whose ink box fits the width" {
+    for size in TITLE_SIZES {
+        let n = columns(1040, size)
+        assert line_width(n, size) <= 1040
+        assert line_width(n + 1, size) > 1040
+    }
+}

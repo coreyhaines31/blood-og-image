@@ -1,0 +1,126 @@
+namespace og_image
+
+priv fn card(move title: str, bg: str) -> Card fails { BadColor } {
+    let b = parse_color(bg)?
+    Card { title, bg: b, fg: readable_on(b) }
+}
+
+priv fn rgb_at(px: Vec<u8>, x: u64, y: u64) -> Rgb {
+    let i = (y * WIDTH + x) * 4
+    Rgb { r: px[i], g: px[i + 1], b: px[i + 2] }
+}
+
+priv fn png_of(move title: str, bg: str) -> Vec<u8> fails { BadColor, image.Error } {
+    let d = draw(card(move title, bg)?)
+    encode_png(move d.pixels)?
+}
+
+priv fn be32(b: Vec<u8>, at: u64) -> u64 {
+    (b[at].to_u64() << 24) | (b[at + 1].to_u64() << 16) | (b[at + 2].to_u64() << 8) | b[at + 3].to_u64()
+}
+
+test "writes a valid 1200x630 PNG" {
+    let png = png_of("Ship faster with fewer meetings", "#0f172a")?
+    // Signature, then an IHDR chunk of length 13 holding width and height.
+    let sig: Vec<u8> = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+    assert png.slice(0, 8) == sig
+    assert be32(png, 8) == 13
+    assert png.slice(12, 16) == std.bytes.of_str("IHDR")
+    assert be32(png, 16) == 1200
+    assert be32(png, 20) == 630
+    assert png.slice(png.len() - 8, png.len() - 4) == std.bytes.of_str("IEND")
+    let header = image.inspect(png.view_of(), image.Caps.default())?
+    assert header.format == .Png
+    assert header.w == 1200 && header.h == 630
+}
+
+test "the PNG decodes back to exactly the drawn pixels" {
+    let drawn = draw(card("Round trip", "#fde047")?)
+    let expected = drawn.pixels.clone()
+    let decoded = image.decode(encode_png(move drawn.pixels)?.view_of(), image.Caps.default())?
+    assert decoded.w == 1200 && decoded.h == 630
+    assert decoded.pixels == expected
+}
+
+test "different titles produce different images and the same title the same image" {
+    let a = png_of("Pricing that scales with you", "#1e40af")?
+    let b = png_of("Pricing that scales with your team", "#1e40af")?
+    let a2 = png_of("Pricing that scales with you", "#1e40af")?
+    assert a != b
+    assert a == a2
+}
+
+test "draws the background, the accent bar and text in the chosen color" {
+    let bg = parse_color("#14532d")?
+    let fg = parse_color("#fef08a")?
+    let accent = parse_color("#f97316")?
+    let d = draw(Card { title: "MMMM", bg, fg, accent: .Some(accent) })
+    assert rgb_at(d.pixels, 0, HEIGHT - 1) == bg
+    assert rgb_at(d.pixels, WIDTH / 2, 3) == accent
+    let solid: u64 = 0
+    for y in 0..HEIGHT {
+        for x in 0..WIDTH {
+            if rgb_at(d.pixels, x, y) == fg { solid += 1 }
+        }
+    }
+    assert solid > 1000
+}
+
+test "auto text color is dark on a light background" {
+    let d = draw(card("Light mode", "#f8fafc")?)
+    let found_dark = false
+    for y in 0..HEIGHT {
+        for x in 0..WIDTH {
+            if rgb_at(d.pixels, x, y) == DARK { found_dark = true }
+        }
+    }
+    assert found_dark
+}
+
+test "a long title wraps inside the margins instead of running off the edge" {
+    let bg = parse_color("#000000")?
+    let title = "The complete guide to writing landing page headlines that convert visitors into customers without sounding like every other SaaS homepage"
+    let d = draw(Card { title, subtitle: "With 40 before and after examples", label: "example.com/blog", bg, fg: LIGHT })
+    assert !d.truncated
+    let min_x = WIDTH
+    let max_x: u64 = 0
+    let min_y = HEIGHT
+    let max_y: u64 = 0
+    for y in 0..HEIGHT {
+        for x in 0..WIDTH {
+            if rgb_at(d.pixels, x, y) != bg {
+                min_x = std.num.min(min_x, x)
+                max_x = std.num.max(max_x, x)
+                min_y = std.num.min(min_y, y)
+                max_y = std.num.max(max_y, y)
+            }
+        }
+    }
+    assert min_x >= PAD_X && max_x < WIDTH - PAD_X
+    assert min_y >= PAD_Y && max_y < HEIGHT - PAD_Y
+}
+
+test "centered lines are symmetric about the middle" {
+    let bg = parse_color("#000000")?
+    let d = draw(Card { title: "HH", bg, fg: LIGHT, align: .Center })
+    let min_x = WIDTH
+    let max_x: u64 = 0
+    for y in 0..HEIGHT {
+        for x in 0..WIDTH {
+            if rgb_at(d.pixels, x, y) != bg {
+                min_x = std.num.min(min_x, x)
+                max_x = std.num.max(max_x, x)
+            }
+        }
+    }
+    let left = min_x
+    let right = WIDTH - 1 - max_x
+    assert (if left > right { left - right } else { right - left }) <= 8
+}
+
+test "text that cannot fit is reported as truncated" {
+    let title = ""
+    for _ in 0..90 { title.push("words ") }
+    let d = draw(card(move title, "#222222")?)
+    assert d.truncated
+}

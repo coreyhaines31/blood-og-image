@@ -1,0 +1,36 @@
+/// Lookup and sampling for the embedded Spleen 32x64 bitmap font.
+namespace og_image.font
+
+/// Glyph drawn for characters the font lacks.
+pub const FALLBACK: u32 = 0x3f
+
+/// Returns the glyph slot for `cp`, or `None` when the font lacks it.
+pub fn index_of(cp: u32) -> Option<u64> {
+    let lo: u64 = 0
+    let hi: u64 = GLYPHS
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        let c = CODEPOINTS[mid]
+        if c == cp { return .Some(mid) }
+        if c < cp { lo = mid + 1 } else { hi = mid }
+    }
+    .None
+}
+
+/// Reports whether the font has a glyph for `cp`.
+pub fn has(cp: u32) -> bool { index_of(cp).is_some() }
+
+/// Returns the glyph slot for `cp`, falling back to `?`.
+pub fn slot(cp: u32) -> u64 {
+    if index_of(cp) is .Some(i) { return i }
+    index_of(FALLBACK) ?? 0
+}
+
+/// Reports whether font pixel (`x`, `y`) of glyph `slot` is set. With `bold`, the pixel also
+/// counts as set when one of the two pixels to its left is, which thickens vertical strokes.
+pub fn pixel(slot: u64, x: u64, y: u64, bold: bool) -> bool {
+    if x >= CELL_W || y >= CELL_H { return false }
+    // Pixel x is bit 31 - x, so pixels x - 1 and x - 2 are the next two bits up.
+    let bits: u64 = if bold { 7 } else { 1 }
+    (ROWS[slot * CELL_H + y].to_u64() & (bits << (31 - x))) != 0
+}

@@ -1,0 +1,40 @@
+namespace og_image.font
+
+test "finds ASCII, Latin-1 and typographic glyphs" {
+    assert index_of(0x20) == .Some(0)
+    assert index_of(0x41) == .Some(0x41 - 0x20)
+    assert has(0xe9)
+    assert has(0x2019)
+    assert !has(0x4e2d)
+    assert slot(0x4e2d) == slot(0x3f)
+}
+
+test "space is blank and capital I has ink in its middle" {
+    let space = slot(0x20)
+    let ink: u64 = 0
+    for y in 0..CELL_H {
+        for x in 0..CELL_W {
+            if pixel(space, x, y, false) { ink += 1 }
+        }
+    }
+    assert ink == 0
+    let i = slot(0x49)
+    let mid: u64 = 0
+    for x in 0..CELL_W {
+        if pixel(i, x, 32, false) { mid += 1 }
+    }
+    assert mid > 0
+}
+
+test "bold adds ink to the right of each stroke" {
+    let g = slot(0x6c)
+    let regular: u64 = 0
+    let bold: u64 = 0
+    for y in 0..CELL_H {
+        for x in 0..CELL_W {
+            if pixel(g, x, y, false) { regular += 1 }
+            if pixel(g, x, y, true) { bold += 1 }
+        }
+    }
+    assert bold > regular
+}
