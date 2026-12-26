@@ -1,0 +1,5 @@
+namespace og_image
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    0
+}

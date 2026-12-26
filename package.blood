@@ -1,0 +1,12 @@
+/// og-image: writes 1200x630 Open Graph PNG images from a title, subtitle and colors.
+Package {
+    name: "og-image"
+    version: "0.1.0"
+    src: "src"
+    entry: "og_image.main"
+    toolchain: "0.0.23"
+    caps: [.Fs, .Stdio, .Env]
+    deps: [
+        Dep { name: "image", source: .Blood, caps: [] }
+    ]
+}
